@@ -1,112 +1,110 @@
-﻿using System.Collections;
+﻿using UnityEngine;
 using System.Collections.Generic;
-using UnityEngine;
+using System;
 
 public class InventoryManager : MonoBehaviour
 {
-	[SerializeField] private InventorySO _currentInventory = default;
-	[SerializeField] private SaveSystem _saveSystem;
+    public static InventoryManager Instance { get; private set; }
 
-	[Header("Listening on")]
-	[SerializeField] private ItemEventChannelSO _cookRecipeEvent = default;
-	[SerializeField] private ItemEventChannelSO _useItemEvent = default;
-	[SerializeField] private ItemEventChannelSO _equipItemEvent = default;
-	[SerializeField] private ItemStackEventChannelSO _rewardItemEvent = default;
-	[SerializeField] private ItemEventChannelSO _giveItemEvent = default;
-	[SerializeField] private ItemEventChannelSO _addItemEvent = default;
-	[SerializeField] private ItemEventChannelSO _removeItemEvent = default;
-	
-	private void OnEnable()
-	{
-		_cookRecipeEvent.OnEventRaised += CookRecipeEventRaised;
-		_useItemEvent.OnEventRaised += UseItemEventRaised;
-		_equipItemEvent.OnEventRaised += EquipItemEventRaised;
-		_addItemEvent.OnEventRaised += AddItem;
-		_removeItemEvent.OnEventRaised += RemoveItem;
-		_rewardItemEvent.OnEventRaised += AddItemStack;
-		_giveItemEvent.OnEventRaised += RemoveItem;
-	}
+    [SerializeField] private int maxSlots = 20;
+    [SerializeField] private Transform itemContainer;
 
-	private void OnDisable()
-	{
-		_cookRecipeEvent.OnEventRaised -= CookRecipeEventRaised;
-		_useItemEvent.OnEventRaised -= UseItemEventRaised;
-		_equipItemEvent.OnEventRaised -= EquipItemEventRaised;
-		_addItemEvent.OnEventRaised -= AddItem;
-		_removeItemEvent.OnEventRaised -= RemoveItem;
-	}
+    private Dictionary<string, InventorySlot> _inventory = new();
 
-	private void AddItemWithUIUpdate(ItemSO item)
-	{
-		_currentInventory.Add(item);
-		if (_currentInventory.Contains(item))
-		{
-			ItemStack itemToUpdate = _currentInventory.Items.Find(o => o.Item == item);
-		}
-	}
+    public event Action<string, int> OnItemAdded;
+    public event Action<string> OnItemRemoved;
 
-	private void RemoveItemWithUIUpdate(ItemSO item)
-	{
-		ItemStack itemToUpdate = new ItemStack();
+    private void Awake()
+    {
+        Instance = this;
+    }
 
-		if (_currentInventory.Contains(item))
-		{
-			itemToUpdate = _currentInventory.Items.Find(o => o.Item == item);
-		}
+    public bool AddItem(string itemId, int quantity = 1)
+    {
+        if (string.IsNullOrEmpty(itemId))
+        {
+            Debug.LogWarning("Cannot add item with empty ID");
+            return false;
+        }
 
-		_currentInventory.Remove(item);
+        if (_inventory.ContainsKey(itemId))
+        {
+            _inventory[itemId].quantity += quantity;
+        }
+        else
+        {
+            _inventory.Add(itemId, new InventorySlot(itemId, quantity));
+        }
 
-		bool removeItem = _currentInventory.Contains(item);
-	}
+        OnItemAdded?.Invoke(itemId, quantity);
+        return true;
+    }
 
-	private void AddItem(ItemSO item)
-	{
-		_currentInventory.Add(item);
-		_saveSystem.SaveDataToDisk();
-	}
+    public bool RemoveItem(string itemId, int quantity = 1)
+    {
+        if (!_inventory.ContainsKey(itemId))
+            return false;
 
-	private void AddItemStack(ItemStack itemStack)
-	{
-		_currentInventory.Add(itemStack.Item, itemStack.Amount);
-		_saveSystem.SaveDataToDisk();
-	}
+        _inventory[itemId].quantity -= quantity;
 
-	private void RemoveItem(ItemSO item)
-	{
-		_currentInventory.Remove(item);
-		_saveSystem.SaveDataToDisk();
-	}
+        if (_inventory[itemId].quantity == 0)
+        {
+            _inventory.Remove(itemId);
+            OnItemRemoved?.Invoke(itemId);
+        }
 
-	private void CookRecipeEventRaised(ItemSO recipe)
-	{
-		if (_currentInventory.Contains(recipe))
-		{
-			List<ItemStack> ingredients = recipe.IngredientsList;
+        return true;
+    }
 
-			//remove ingredients (when it's a consumable)
-			if (_currentInventory.hasIngredients(ingredients))
-			{
-				for (int i = 0; i < ingredients.Count; i++)
-				{
-					if ((ingredients[i].Item.ItemType.ActionType == ItemInventoryActionType.Use))
-						_currentInventory.Remove(ingredients[i].Item, ingredients[i].Amount);
-				}
-				_currentInventory.Add(recipe.ResultingDish);
-			}
-		}
+    public InventorySlot GetItem(string itemId)
+    {
+        return _inventory.ContainsKey(itemId) ? _inventory[itemId] : null;
+    }
 
-		_saveSystem.SaveDataToDisk();
-	}
+    public void RefreshUI()
+    {
+        foreach (Transform child in itemContainer)
+        {
+            Destroy(child.gameObject);
+        }
 
-	private void UseItemEventRaised(ItemSO item)
-	{
-		RemoveItem(item);
-	}
+        foreach (var kvp in _inventory)
+        {
+            GameObject slot = Instantiate(
+                Resources.Load<GameObject>("UI/InventorySlot"),
+                itemContainer
+            );
+            slot.GetComponent<InventorySlotUI>().Setup(kvp.Value);
+        }
+    }
 
-	//This empty function is left here for the possibility of adding decorative 3D items
-	private void EquipItemEventRaised(ItemSO item)
-	{
+    public void SaveInventory()
+    {
+        string json = JsonUtility.ToJson(_inventory);
+        PlayerPrefs.SetString("inventory", json);
+        PlayerPrefs.Save();
+    }
 
-	}
+    public void LoadInventory()
+    {
+        if (PlayerPrefs.HasKey("inventory"))
+        {
+            string json = PlayerPrefs.GetString("inventory");
+            _inventory = JsonUtility.FromJson<Dictionary<string, InventorySlot>>(json);
+        }
+    }
+}
+
+[System.Serializable]
+public class InventorySlot
+{
+    public string itemId;
+    public int quantity;
+
+    public InventorySlot(string id, int qty)
+    {
+        itemId = id;
+        quantity = qty;
+    }
 }
 
